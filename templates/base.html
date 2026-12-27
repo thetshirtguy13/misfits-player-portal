@@ -18,8 +18,9 @@
   <link rel="stylesheet" href="{{url_for('static',filename='pitch_plan.css',v='20260926')}}">
   <link rel="stylesheet" href="{{url_for('static',filename='field_play.css',v='20260917')}}">
   {% block head %}{% endblock %}
+  <link rel="stylesheet" href="{{url_for('static',filename='diamond.css',v='1')}}">
 </head>
-<body>
+<body class="club baseball" data-page="{{request.endpoint}}">
 {% if user %}
 <header class="app-header">
   <div class="top">
@@ -28,14 +29,14 @@
   </div>
   {% set endpoint=request.endpoint %}
   <nav aria-label="Primary navigation">
-    <a class="{{'active' if endpoint=='dashboard'}}" href="{{url_for('dashboard')}}">Dashboard</a>
-    <a class="{{'active' if endpoint=='team_calendar'}}" href="{{url_for('team_calendar')}}">Calendar</a>
-    <a class="{{'active' if endpoint in ['team_chats','team_chat','notifications']}}" href="{{url_for('team_chats')}}">Chats</a>
-    <a class="{{'active' if endpoint in ['learn','practice','pitch_plan','field_guides']}}" href="{{url_for('learn')}}">Learn</a>
-    <a class="{{'active' if endpoint in ['workouts','workout_detail']}}" href="{{url_for('workouts')}}">Drills</a>
-    <a class="{{'active' if endpoint=='scenario_builder'}}" href="{{url_for('scenario_builder')}}">Builder</a>
+    <a class="{{'active' if endpoint=='dashboard'}}" href="{{url_for('dashboard')}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z"/></svg>Dashboard</a>
+    <a class="{{'active' if endpoint=='team_calendar'}}" href="{{url_for('team_calendar')}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18v15H3ZM7 3v6m10-6v6M3 11h18M8 15h1m5 0h1"/></svg>Calendar</a>
+    <a class="{{'active' if endpoint in ['team_chats','team_chat','notifications']}}" href="{{url_for('team_chats')}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4ZM7 9h10m-10 4h6"/></svg>Chats</a>
+    <a class="{{'active' if endpoint in ['learn','practice','pitch_plan','field_guides']}}" href="{{url_for('learn')}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14"/></svg>Learn</a>
+    <a class="{{'active' if endpoint in ['workouts','workout_detail']}}" href="{{url_for('workouts')}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9v6m3-9v12m14-12v12m3-9v6M5 12h14"/></svg>Drills</a>
+    <a class="{{'active' if endpoint=='scenario_builder'}}" href="{{url_for('scenario_builder')}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12 12 2l10 10-10 10ZM8 12l4-4 4 4-4 4Z"/></svg>Builder</a>
     <details class="nav-more">
-      <summary class="{{'active' if endpoint in ['team_store','stats','teams','development_roster','gamechanger','admin_rosters','admin_families','admin_panel','my_players','finances','finance_account','media_library','account']}}">More</summary>
+      <summary class="{{'active' if endpoint in ['team_store','stats','teams','development_roster','gamechanger','admin_rosters','admin_families','admin_panel','my_players','finances','finance_account','media_library','account']}}"><svg class="club-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>More</summary>
       <div class="nav-menu">
         <a href="{{url_for('team_store')}}">Team Store</a>
         {% if user.role=='player' %}<a href="{{url_for('stats')}}">My Stats</a>{% endif %}
@@ -52,7 +53,11 @@
   </nav>
 </header>
 {% endif %}
-<main>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{m}}</div>{% endfor %}{% endwith %}{% block content %}{% endblock %}</main>
+<main>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{m}}</div>{% endfor %}{% endwith %}{% if user and request.endpoint in ['team_calendar','team_chats','teams','stats','workouts','field_guides','team_store','my_players','development_roster','media_library','gamechanger','player_detail','coach','account','notifications'] %}
+{% set sections={'team_calendar':'Team calendar','team_chats':'Team chat','teams':'Club teams','stats':'Stat center','workouts':'Training ground','field_guides':'Field guides','team_store':'Team shop','my_players':'My players','development_roster':'Development roster','media_library':'Film room','gamechanger':'Game center','player_detail':'Player profile','coach':'Coach center','account':'My account','notifications':'Team alerts'} %}
+<div class="club-strip {{'fielding' if request.endpoint in ['workouts','field_guides','development_roster','gamechanger','coach'] else 'gear' if request.endpoint in ['team_calendar','teams','team_chats','account','team_store','notifications'] else 'batting'}}" aria-hidden="true"><span>Misfits / Baseball</span><b>{{sections[request.endpoint]}}</b></div>
+{% endif %}
+{% block content %}{% endblock %}</main>
 <footer><a href="{{url_for('privacy')}}">Privacy</a> • <a href="{{url_for('terms')}}">Terms</a></footer>
 <script src="{{url_for('static',filename='pwa.js',v='20261017')}}" defer></script>
 </body>
