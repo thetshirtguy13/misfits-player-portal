@@ -41,10 +41,14 @@ def migrate(final):
         src.execute('set transaction isolation level repeatable read, read only')
         src.execute("set time zone 'UTC'")
         dst.execute("set time zone 'UTC'")
+        if dst.execute("select to_regclass('baseball_store.verified')").fetchone()[0]:
+            note('already migrated')
+            return
         assert not dst.execute("select count(*) from pg_tables where schemaname='public'").fetchone()[0]
         dst.execute('create schema if not exists baseball_store')
         dst.execute('create table if not exists baseball_store.files(object_key text primary key, payload bytea not null)')
         dst.execute('create table if not exists baseball_store.snapshots(created_at timestamptz default now(), archive bytea not null)')
+        dst.execute('create table if not exists baseball_store.chunks(object_key text,part integer,payload bytea not null,primary key(object_key,part))')
         snapshot=src.execute("select pg_export_snapshot()").fetchone()[0]
         tables=[r[0] for r in src.execute("select tablename from pg_tables where schemaname='public'")]
         assert len(tables)>=47 and set(active)<=set(tables)
@@ -59,6 +63,16 @@ def migrate(final):
         assert digest(saved)==digest(backup)
         note('backup verified')
         files(src,dst)
+        if final:
+            dst.execute('create schema baseball_legacy')
+            for t in sorted(set(tables)-set(active)):
+                rows=src.execute(sql.SQL("select to_jsonb(x)::text from public.{} x").format(sql.Identifier(t))).fetchall()
+                dst.execute(sql.SQL("create table baseball_legacy.{} (original_record jsonb not null)").format(sql.Identifier(t)))
+                with dst.cursor() as c:
+                    c.executemany(sql.SQL("insert into baseball_legacy.{} values(%s::jsonb)").format(sql.Identifier(t)),rows)
+                copied=dst.execute(sql.SQL('select original_record::text from baseball_legacy.{}').format(sql.Identifier(t))).fetchall()
+                assert sorted(rows)==sorted(copied)
+            note('legacy tables verified',len(tables)-len(active))
         data=run(flags+['-tpublic."'+t+'"' for t in active],env(source))
         ddl=run(['pg_restore','--no-owner','--no-acl','-f','-'],data=data)
         note('testing portal restore')
@@ -71,7 +85,11 @@ def migrate(final):
             assert a==scan(dst,t),t
             if t in ('user','team','schedule_event'):note(t,a[0])
         seq="select sequencename,last_value from pg_sequences where schemaname='public'"
-        assert dict(dst.execute(seq).fetchall()).items()<=dict(src.execute(seq).fetchall()).items()
+        restored=dict(dst.execute(seq).fetchall())
+        original=dict(src.execute(seq).fetchall())
+        assert restored and restored.items()<=original.items()
+        assert set(restored)=={name for name in original if name in {t+'_id_seq' for t in active}}
+        note('sequences',len(restored))
         note('verified all portal tables and sequences')
         dst.execute('create table baseball_store.verified as select now() as completed')
     note('transfer committed')
