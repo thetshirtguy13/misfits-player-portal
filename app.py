@@ -33,7 +33,8 @@ app.config.update(
     MAX_CONTENT_LENGTH=200 * 1024 * 1024,
     SEND_FILE_MAX_AGE_DEFAULT=3600,
 )
-db_url = os.environ.get("DATABASE_URL", "sqlite:///misfits.db")
+render_storage = bool(os.environ.get("BASEBALL_TARGET_URL"))
+db_url = os.environ.get("BASEBALL_TARGET_URL") or os.environ.get("DATABASE_URL", "sqlite:///misfits.db")
 if db_url.startswith("postgres://"):
     db_url = db_url.replace("postgres://", "postgresql://", 1)
 app.config["SQLALCHEMY_DATABASE_URI"] = db_url
@@ -224,14 +225,14 @@ class AuditLog(db.Model):
     created_at=db.Column(db.DateTime, default=datetime.utcnow)
 
 WORKOUTS=[
-("Pitching","Arm Care & Throwing Foundation",25,"All ages","Dynamic warm-up — 5 min\nWrist flips — 25\nOne-knee throws — 25\nRocker throws — 20\nEasy catch — 10 min\nArm-care cooldown — 5 min"),
-("Pitching","Pitching Mechanics Day",30,"10U+","Full-body warm-up — 5 min\nBalance holds — 3 x 20 sec\nStride-line dry reps — 15\nTowel drill — 3 x 8\nLow-intensity flat-ground throws — 15\nCooldown — 5 min"),
-("Catching","Receiving & Blocking",30,"All ages","Catcher mobility — 5 min\nQuiet glove receiving — 3 x 20\nTennis-ball receives — 2 x 20\nDry blocking reps — 3 x 10\nShort-toss blocks — 3 x 8\nRecovery footwork — 2 x 10"),
-("Catching","Footwork & Throwing",25,"10U+","Exchange drill — 3 x 15\nRight-left footwork — 3 x 10\nThrow to target — 15\nBunt fielding footwork — 10\nCooldown mobility — 5 min"),
-("Batting","Tee Work Fundamentals",30,"All ages","Movement warm-up — 5 min\nStance/load mirror reps — 15\nMiddle tee — 25\nInside pitch tee — 20\nOutside pitch tee — 20\nQuality finish swings — 10"),
-("Batting","Contact & Bat Speed",25,"10U+","Dry swings — 15\nTop-hand/bottom-hand — 15 each\nShort-bat/choke-up — 20\nFront toss/self toss — 30\nTwo-strike approach — 15"),
-("Fielding","Ground Ball Fundamentals",30,"All ages","Athletic warm-up — 5 min\nReady-position reps — 15\nForehand ground balls — 20\nBackhands — 20\nFunnel and footwork — 20\nThrow to target — 15"),
-("Fielding","Outfield Footwork & Fly Balls",30,"All ages","Drop steps — 3 x 8 each side\nAngle routes — 3 x 6\nSelf-toss fly balls — 20\nGround ball approach — 15\nCrow-hop throws — 15\nBackup responsibility review — 5 min")]
+("Pitching","Arm Care & Throwing Foundation",25,"All ages","Dynamic warm-up â€” 5 min\nWrist flips â€” 25\nOne-knee throws â€” 25\nRocker throws â€” 20\nEasy catch â€” 10 min\nArm-care cooldown â€” 5 min"),
+("Pitching","Pitching Mechanics Day",30,"10U+","Full-body warm-up â€” 5 min\nBalance holds â€” 3 x 20 sec\nStride-line dry reps â€” 15\nTowel drill â€” 3 x 8\nLow-intensity flat-ground throws â€” 15\nCooldown â€” 5 min"),
+("Catching","Receiving & Blocking",30,"All ages","Catcher mobility â€” 5 min\nQuiet glove receiving â€” 3 x 20\nTennis-ball receives â€” 2 x 20\nDry blocking reps â€” 3 x 10\nShort-toss blocks â€” 3 x 8\nRecovery footwork â€” 2 x 10"),
+("Catching","Footwork & Throwing",25,"10U+","Exchange drill â€” 3 x 15\nRight-left footwork â€” 3 x 10\nThrow to target â€” 15\nBunt fielding footwork â€” 10\nCooldown mobility â€” 5 min"),
+("Batting","Tee Work Fundamentals",30,"All ages","Movement warm-up â€” 5 min\nStance/load mirror reps â€” 15\nMiddle tee â€” 25\nInside pitch tee â€” 20\nOutside pitch tee â€” 20\nQuality finish swings â€” 10"),
+("Batting","Contact & Bat Speed",25,"10U+","Dry swings â€” 15\nTop-hand/bottom-hand â€” 15 each\nShort-bat/choke-up â€” 20\nFront toss/self toss â€” 30\nTwo-strike approach â€” 15"),
+("Fielding","Ground Ball Fundamentals",30,"All ages","Athletic warm-up â€” 5 min\nReady-position reps â€” 15\nForehand ground balls â€” 20\nBackhands â€” 20\nFunnel and footwork â€” 20\nThrow to target â€” 15"),
+("Fielding","Outfield Footwork & Fly Balls",30,"All ages","Drop steps â€” 3 x 8 each side\nAngle routes â€” 3 x 6\nSelf-toss fly balls â€” 20\nGround ball approach â€” 15\nCrow-hop throws â€” 15\nBackup responsibility review â€” 5 min")]
 
 EVENT_TYPES={
     "game":"Game",
@@ -369,7 +370,46 @@ def s3_client():
     endpoint=os.environ.get("S3_ENDPOINT_URL") or None
     return boto3.client("s3",endpoint_url=endpoint,aws_access_key_id=os.environ.get("S3_ACCESS_KEY_ID"),aws_secret_access_key=os.environ.get("S3_SECRET_ACCESS_KEY"),region_name=os.environ.get("S3_REGION","us-east-1"))
 
-def media_bucket(): return os.environ.get("S3_BUCKET","")
+def media_bucket(): return "baseball_store" if render_storage else os.environ.get("S3_BUCKET","")
+
+def save_video(key,upload):
+    if not render_storage:
+        return s3_client().put_object(Bucket=media_bucket(),Key=key,Body=upload.stream,ContentType=upload.mimetype)
+    db.session.execute(text("SELECT pg_advisory_xact_lock(644921)"))
+    used=db.session.execute(text("SELECT pg_database_size(current_database())")).scalar_one()
+    if used+(request.content_length or app.config["MAX_CONTENT_LENGTH"])>750_000_000:
+        db.session.rollback()
+        raise ValueError("Storage reserve reached")
+    for idx,chunk in enumerate(iter(lambda:upload.stream.read(512*1024),b"")):
+        db.session.execute(text("INSERT INTO baseball_store.chunks(object_key,part,payload) VALUES(:k,:idx,:data)"),dict(k=key,idx=idx,data=chunk))
+
+def remove_video(key):
+    if not render_storage:
+        return s3_client().delete_object(Bucket=media_bucket(),Key=key)
+    db.session.execute(text("DELETE FROM baseball_store.chunks WHERE object_key=:k"),dict(k=key))
+    db.session.execute(text("DELETE FROM baseball_store.files WHERE object_key=:k"),dict(k=key))
+
+def serve_video(media):
+    import tempfile
+    f=tempfile.SpooledTemporaryFile(max_size=1024*1024)
+    try:
+        result=db.session.execute(text("SELECT payload FROM baseball_store.files WHERE object_key=:k UNION ALL SELECT payload FROM (SELECT payload FROM baseball_store.chunks WHERE object_key=:k ORDER BY part) c").execution_options(stream_results=True,max_row_buffer=2),dict(k=media.object_key))
+        for row in result:
+            f.write(row[0])
+        size=f.tell()
+        if not size:
+            f.close()
+            return "Video unavailable",404
+        f.seek(0)
+        response=send_file(f,mimetype=media.content_type,conditional=False,etag=False)
+        response.content_length=size
+        response.cache_control.private=True
+        response.cache_control.no_store=True
+        response.make_conditional(request,accept_ranges=True,complete_length=size)
+        return response
+    except Exception:
+        f.close()
+        raise
 
 def youtube_embed_url(value):
     if not value: return ""
@@ -1133,7 +1173,7 @@ def workout_detail(wid):
     videos=[]
     if media_bucket():
         for media in rows:
-            url=s3_client().generate_presigned_url("get_object",Params={"Bucket":media_bucket(),"Key":media.object_key},ExpiresIn=3600)
+            url=url_for("media_view",mid=media.id) if render_storage else s3_client().generate_presigned_url("get_object",Params={"Bucket":media_bucket(),"Key":media.object_key},ExpiresIn=3600)
             videos.append((media,url))
     return render_template("workout_detail.html",user=current_user(),workout=workout,videos=videos,storage_ready=bool(media_bucket()),youtube_url=youtube_embed_url(workout.video_url))
 
@@ -1150,7 +1190,7 @@ def workout_video_upload(wid):
         flash("Upload an MP4, MOV, or WebM video."); return redirect(url_for("workout_detail",wid=wid))
     key=f"drills/{wid}/{uuid.uuid4().hex}.{allowed[upload.mimetype]}"
     try:
-        s3_client().put_object(Bucket=media_bucket(),Key=key,Body=upload.stream,ContentType=upload.mimetype)
+        save_video(key,upload)
     except Exception:
         app.logger.exception("DRILL VIDEO UPLOAD FAILED: workout_id=%s",wid)
         flash("The video could not be uploaded. Please try again."); return redirect(url_for("workout_detail",wid=wid))
@@ -1177,7 +1217,7 @@ def workout_video_delete(wid,mid):
     media=Media.query.filter_by(id=mid,workout_id=wid).first()
     if not media: flash("Video not found."); return redirect(url_for("workout_detail",wid=wid))
     if media_bucket():
-        try: s3_client().delete_object(Bucket=media_bucket(),Key=media.object_key)
+        try: remove_video(media.object_key)
         except Exception:
             app.logger.exception("DRILL VIDEO DELETE FAILED: media_id=%s",mid)
             flash("The video could not be removed from storage."); return redirect(url_for("workout_detail",wid=wid))
@@ -1420,7 +1460,7 @@ def admin_delete_player(pid):
     media_rows=Media.query.filter((Media.owner_user_id==player.id)|(Media.player_id==player.id)).all()
     if media_bucket():
         for media in media_rows:
-            try: s3_client().delete_object(Bucket=media_bucket(),Key=media.object_key)
+            try: remove_video(media.object_key)
             except Exception: app.logger.exception("Unable to remove stored media for deleted player %s",player.id)
     WorkoutCompletion.query.filter_by(player_id=player.id).delete()
     RosterPlayerLink.query.filter_by(player_id=player.id).delete()
@@ -1473,7 +1513,7 @@ def media_upload():
     ext={"video/mp4":"mp4","video/quicktime":"mov","video/webm":"webm"}[f.mimetype]
     key=f"private/{current_user().id}/{uuid.uuid4().hex}.{ext}"
     try:
-        s3_client().put_object(Bucket=media_bucket(),Key=key,Body=f.stream,ContentType=f.mimetype)
+        save_video(key,f)
     except Exception as e:
         response = getattr(e, "response", None)
         app.logger.error("VIDEO UPLOAD ERROR RESPONSE: %r", response)
@@ -1486,6 +1526,7 @@ def media_upload():
 def media_view(mid):
     m=db.session.get(Media,mid)
     if not m or not can_view_media(current_user(),m): return redirect(url_for("media_library"))
+    if render_storage: return serve_video(m)
     url=s3_client().generate_presigned_url("get_object",Params={"Bucket":media_bucket(),"Key":m.object_key},ExpiresIn=900)
     audit("media_viewed",f"media_id={m.id}"); return redirect(url)
 
@@ -1525,6 +1566,9 @@ def terms(): return render_template("terms.html",user=current_user())
 def health(): return jsonify({"ok":True,"time":datetime.utcnow().isoformat()+"Z"})
 
 with app.app_context():
+    if render_storage:
+        db.session.execute(text("SELECT completed FROM baseball_store.verified")).one()
+        db.session.remove()
     initialize_database()
 
 if __name__=="__main__":

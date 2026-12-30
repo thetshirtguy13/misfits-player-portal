@@ -5,4 +5,4 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 ENV PORT=8000
-CMD exec gunicorn --bind 0.0.0.0:$PORT standby:app
+CMD if python transfer.py copy; then exec gunicorn --bind 0.0.0.0:$PORT app:app; else exec gunicorn --bind 0.0.0.0:$PORT standby:app; fi
